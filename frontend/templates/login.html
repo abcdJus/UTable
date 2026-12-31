@@ -14,10 +14,11 @@
         <p class="auth-message {% if message_type == 'success' %}auth-message--success{% else %}auth-message--error{% endif %}">{{ message }}</p>
     {% endif %}
 
-    <form id="login" action="/login" method="post" class="auth-form">
+    <form id="login" action="{{ url_for('login') }}" method="post" class="auth-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="form-field">
             <label for="username" class="form-label">Username</label>
-            <input type="text" id="username" name="username" placeholder="bob@gmail.com" required class="text-input">
+            <input type="text" id="username" name="username" placeholder="student@example.test" required class="text-input">
         </div>
         <div class="form-field">
             <label for="password" class="form-label">Password</label>

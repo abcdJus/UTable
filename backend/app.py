@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import secrets
 import threading
 import time
 import urllib.error
@@ -51,11 +52,26 @@ app = Flask(
     static_folder=str(STATIC_DIR),
     static_url_path='/static',
 )
-app.secret_key = os.environ.get('SECRET_KEY', 'timetable_generator_secret_key')
+
+
+def load_secret_key():
+    value = os.environ.get('SECRET_KEY', '').strip()
+    if (
+        len(value.encode('utf-8')) < 32
+        or len(set(value)) < 8
+        or re.search(r'(?i)replace[-_ ]?(?:me|with|this)|change[-_ ]|changeme|placeholder|your[-_ ]?(?:key|secret)', value)
+    ):
+        raise RuntimeError('Set SECRET_KEY to a new random value of at least 32 bytes.')
+    return value
+
+
 app.config.update(
+    SECRET_KEY=load_secret_key(),
+    DEBUG=False,
+    SESSION_COOKIE_NAME='utable_session_v2',
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE=os.environ.get('SESSION_COOKIE_SAMESITE', 'Lax'),
-    SESSION_COOKIE_SECURE=env_flag('SESSION_COOKIE_SECURE', IS_PRODUCTION),
+    SESSION_COOKIE_SAMESITE='Strict' if os.environ.get('SESSION_COOKIE_SAMESITE', '').lower() == 'strict' else 'Lax',
+    SESSION_COOKIE_SECURE=IS_PRODUCTION or env_flag('SESSION_COOKIE_SECURE'),
     PREFERRED_URL_SCHEME='https' if IS_PRODUCTION else 'http',
 )
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -136,6 +152,8 @@ db_initialized = False
 
 @app.after_request
 def apply_security_headers(response):
+    if request.endpoint != 'static':
+        response.headers['Cache-Control'] = 'no-store'
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
@@ -383,26 +401,17 @@ def build_page_message():
     }
 
 
-def password_looks_hashed(value):
-    normalized = str(value or '').strip()
-    return normalized.startswith('pbkdf2:') or normalized.startswith('scrypt:')
-
-
+# Only previously supported Werkzeug hashes can authenticate. Recovery of
+# other records requires independent proof of ownership, never a login upgrade.
 def verify_user_password(stored_password, candidate_password):
-    normalized_password = str(stored_password or '')
-    if not normalized_password:
-        return False, None
-
-    if password_looks_hashed(normalized_password):
-        return check_password_hash(normalized_password, candidate_password), None
-
-    if normalized_password == candidate_password:
-        return True, generate_password_hash(candidate_password)
-
-    return False, None
+    if not isinstance(stored_password, str) or not stored_password.startswith(('pbkdf2:', 'scrypt:')):
+        return False
+    try:
+        return check_password_hash(stored_password, candidate_password)
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
-# Converts an HH:MM string into total minutes and returns None when invalid.
 def time_to_minutes(value):
     if not isinstance(value, str):
         return None
@@ -1133,6 +1142,25 @@ def home():
 def health():
     return {'status': 'ok'}
 
+
+def auth_form_token():
+    if not session.get('csrf_token'):
+        session['csrf_token'] = secrets.token_urlsafe(32)
+    return session['csrf_token']
+
+
+@app.before_request
+def protect_auth_forms():
+    if request.method != 'POST' or request.endpoint not in {'login', 'register'}:
+        return None
+    expected = session.get('csrf_token')
+    submitted = request.form.getlist('csrf_token')
+    if (not expected or len(submitted) != 1 or not submitted[0].isascii()
+            or not secrets.compare_digest(expected, submitted[0])):
+        return 'Form expired or invalid. Reload the page and try again.', 403
+    return None
+
+
 # Show the login page and create a session when credentials match.
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -1148,42 +1176,21 @@ def login():
         ).fetchone()
         conn.close()
 
-        if not user:
+        if not user or not verify_user_password(user.get('password'), password):
             return redirect(
                 url_for(
                     'login',
-                    message='Your email does not appear to be registered. Please register!',
+                    message='Sign-in failed. Check your details or contact support for recovery.',
                     message_type='error',
                 )
             )
 
-        password_matches, upgraded_password_hash = verify_user_password(
-            user.get('password'),
-            password,
-        )
-        if not password_matches:
-            return redirect(
-                url_for(
-                    'login',
-                    message='Incorrect password.',
-                    message_type='error',
-                )
-            )
-
-        if upgraded_password_hash:
-            ensure_db_initialized()
-            conn = get_db_connection()
-            conn.execute(
-                'UPDATE users SET password = %s WHERE id = %s',
-                (upgraded_password_hash, user['id']),
-            )
-            conn.commit()
-            conn.close()
-
+        session.clear()
+        session['planner_scope'] = secrets.token_hex(16)
         session['username'] = username
         session['user_id'] = user['id']
         return redirect(url_for('home'))
-    return render_template('login.html', **build_page_message())
+    return render_template('login.html', csrf_token=auth_form_token(), **build_page_message())
 
 # Show the registration form and create a new user account.
 @app.route('/register', methods=['GET', 'POST'])
@@ -1193,34 +1200,21 @@ def register():
         password = request.form['password']
         confirm = request.form['confirm_password']
 
-        if password != confirm:
+        if not username.strip() or not password or password != confirm:
             return redirect(
                 url_for(
                     'register',
-                    message="Passwords don't match.",
+                    message='Enter a username and matching non-empty passwords.',
                     message_type='error',
                 )
             )
 
         ensure_db_initialized()
         conn = get_db_connection()
-        existing = conn.execute(
-            'SELECT * FROM users WHERE username = %s',
-            (username,),
-        ).fetchone()
-        if existing:
-            conn.close()
-            return redirect(
-                url_for(
-                    'register',
-                    message='Your email is already in use. Please choose a different one.',
-                    message_type='error',
-                )
-            )
-
         conn.execute(
-            'INSERT INTO users (username, password) VALUES (%s, %s)',
-            (username, generate_password_hash(password)),
+            'INSERT INTO users (username, password) VALUES (%s, %s) '
+            'ON CONFLICT (username) DO NOTHING',
+            (username, generate_password_hash(password, method='scrypt')),
         )
         conn.commit()
         conn.close()
@@ -1228,16 +1222,31 @@ def register():
         return redirect(
             url_for(
                 'login',
-                message='Account created! Please log in.',
+                message='If registration succeeded, sign in. Contact support for recovery.',
                 message_type='success',
             )
         )
-    return render_template('register.html', **build_page_message())
+    return render_template('register.html', csrf_token=auth_form_token(), **build_page_message())
 
 # Render the timetable builder for guests and signed-in users.
 @app.route('/index')
 def index():
     return render_template('index.html')
+
+
+# Normal cookie authentication and row ownership checks remain authoritative.
+# The extra identifier prevents an open tab from syncing after an account change.
+@app.before_request
+def guard_account_scope():
+    if 'user_id' not in session:
+        return None
+    if not session.get('planner_scope'):
+        session.clear()
+        return None
+    if request.endpoint in {'get_courses', 'get_sections', 'save_courses', 'logout'}:
+        if request.headers.get('X-Planner-Scope') != session['planner_scope']:
+            return {'error': 'Your session changed. Reload the page.'}, 409
+    return None
 
 
 # Report whether the current browser has an authenticated account session.
@@ -1246,6 +1255,7 @@ def get_session_state():
     return {
         'authenticated': 'user_id' in session,
         'username': session.get('username', ''),
+        'scope': session.get('planner_scope', ''),
     }
 
 
@@ -1294,7 +1304,7 @@ def save_courses():
     if error_message:
         return {'error': error_message}, 400
 
-    courses = req_data.get('courses', [])
+    courses = req_data.get('courses')
     error_message = validate_course_payload(courses, school)
     if error_message:
         return {'error': error_message}, 400

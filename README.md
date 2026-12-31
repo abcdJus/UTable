@@ -1,86 +1,49 @@
-# Timetable Generator
+![UTable · 학기별 대학 시간표 만들기](assets/utable.svg)
 
-This project is a Flask timetable builder configured for a split deployment: Netlify serves the public site and proxies requests, while a separate backend host runs Flask and PostgreSQL.
+**한국어** · [English](README.en.md)
 
-## Included Deployment Files
+# UTable
 
-- `Dockerfile` for container-based hosting
-- `render.yaml` for a Render web service plus Render Postgres
-- `netlify.toml` for Netlify site configuration
-- `netlify/functions/backend-proxy.mjs` for proxying app routes from Netlify to the backend
-- `wsgi.py` as the production entrypoint
-- `.env.example` for required environment variables
-- `/health` endpoint for deployment health checks
+월요일 오전 10시에 강의가 끝나면 10시 튜토리얼을 넣을 수 있을까요? UTable은 학기별로 수업 시간이 겹치지 않는 분반 조합을 찾습니다. 가능한 시간표가 여럿이면 등교일 수, 첫 수업과 마지막 수업 시각, 공강 시간으로 비교할 수 있습니다.
 
-## Repository Layout
+[실행 및 배포 안내](docs/setup.md) · [시간표 생성 코드](frontend/static/js/scheduler.js) · [예시와 테스트](tests/scheduler.test.cjs)
 
-- `app.py` is the small local development launcher.
-- `backend/` contains the real Flask application code.
-- `frontend/templates/` contains the HTML templates.
-- `frontend/static/` contains CSS and browser-side JavaScript.
+## 한 과목에 가능한 조합이 하나만 남는 이유
 
-## Required Environment Variables
+가상의 과목 `DEMO101`에는 가을 학기 월요일 강의 한 개와 튜토리얼 두 개가 있습니다. 강의와 튜토리얼을 하나씩 골라야 합니다.
 
-- `APP_ENV=production`
-- `SECRET_KEY=<long random secret>`
-- `DATABASE_URL=<postgresql connection string>`
-- `NETLIFY_BACKEND_ORIGIN=<https backend origin for Netlify to proxy to>`
-- `PORT=<provided by your host or 8000 locally>`
-- `SESSION_COOKIE_SECURE=true`
+| 분반 | 수업 시간 | 판정 |
+| --- | --- | --- |
+| LEC01 | 09:00–10:00 | 필수 강의 |
+| TUT01 | 09:30–10:30 | 강의와 30분 겹쳐 제외 |
+| TUT02 | 10:00–11:00 | 강의가 끝나는 시각에 시작해 선택 가능 |
 
-## Local Run
+남는 조합은 **LEC01 + TUT02**입니다. 같은 요일, 같은 시간이어도 학기가 다르면 서로 충돌하지 않습니다. 강의실 간 이동 시간과 실제 수강 가능 여부는 따로 확인해야 합니다.
 
-1. Copy `.env.example` to `.env`.
-2. Install dependencies:
+## 직접 비교해 보기
 
-```bash
-pip install -r requirements.txt
+[로컬 실행 안내](docs/setup.md#local-run)에 따라 앱을 연 뒤, 빈 게스트 환경에서 **UofT → Load Sample Data → Generate Timetables**를 선택하세요. 샘플을 불러오면 현재 과목 목록이 교체됩니다.
+
+- **Sort by**에서 등교일이 적은 순, 일찍 끝나는 순, 늦게 시작하는 순, 공강이 짧은 순으로 비교합니다.
+- **Prev**와 **Next**로 다른 조합을 확인합니다. 여러 학기에 수업이 있으면 학기별로 결과를 볼 수 있습니다.
+- 토론토대학교 과목 검색은 학교가 제공하는 시간표와 교과목 안내 자료를 사용합니다. McMaster 과목 검색은 아직 연결되지 않았습니다.
+
+## Timetable-Generator에서 UTable까지
+
+팀 프로젝트 **Timetable-Generator**에서 출발했습니다. 초기 버전은 분반 조합을 만들고 공강과 등교일을 비교했습니다. UTable에서는 가을·겨울·여름 학기를 따로 계산하고, 과목 검색과 학교별 저장 기능을 추가했습니다.
+
+| 설계 | 구현 |
+| --- | --- |
+| 분반 조합 | 브라우저에서 JavaScript로 각 과목의 강의·튜토리얼 등 수업 유형별로 분반을 하나씩 고릅니다. 기존 선택과 겹치는 후보는 그 자리에서 제외합니다. |
+| 과목 검색 | [Flask 서버](backend/app.py)가 강의 정보를 가져와 학기·요일·시각을 일관된 형식으로 변환합니다. |
+| 저장 | [게스트 데이터](frontend/static/js/storage.js)는 해당 브라우저에 남고, 로그인한 계정의 과목은 학교별로 PostgreSQL에 저장됩니다. 로그인해도 게스트 목록은 계정으로 자동 이전되지 않습니다. |
+
+충돌이 적고 분반이 많으면 가능한 조합도 빠르게 늘어납니다. 결과를 페이지로 나눠 보여주지만, 브라우저는 정렬하기 전에 해당 학기의 유효한 조합을 모두 계산합니다.
+
+## 시간표 계산만 확인하기
+
+Node.js 20 이상을 권장합니다. 저장소 최상위 폴더에서 아래 명령을 실행하면 학교 서비스나 데이터베이스에 연결하지 않고 가상의 과목으로 계산 결과를 확인할 수 있습니다.
+
+```sh
+node --test tests/scheduler.test.cjs
 ```
-
-3. Provide a PostgreSQL `DATABASE_URL` in `.env`.
-4. Start the app:
-
-```bash
-python app.py
-```
-
-## Backend Deployment
-
-Deploy the Flask backend to a Python host that supports Docker or WSGI. The repo already includes a Render setup.
-
-1. Push this repo to GitHub.
-2. In Render, create a new Blueprint and point it at this repository.
-3. Render will create:
-   - a Docker-based web service from `Dockerfile`
-   - a managed Postgres database from `render.yaml`
-4. During setup, confirm the generated `SECRET_KEY`.
-5. After the first deploy, open the backend service URL and verify `/health`.
-6. If the Render service name `utable-backend` is available, the backend URL will usually be `https://utable-backend.onrender.com`.
-7. Keep this backend on its Render URL or a backend-only subdomain. If Netlify is your public site, your main site domain should point to Netlify, not Render.
-
-## Netlify Deployment
-
-Netlify is the public entrypoint for this project, but not the Python runtime. Netlify serves the `/static` assets from `frontend/` and proxies `/`, `/health`, `/login`, `/register`, `/index`, `/logout`, and `/api/*` to your backend origin through `netlify/functions/backend-proxy.mjs`.
-
-1. Deploy the backend first and copy its HTTPS base URL.
-2. In Netlify, create a new site from this repo.
-3. Set the environment variable `NETLIFY_BACKEND_ORIGIN` to your backend origin.
-   If Render gives you the default service URL, this will likely be `https://utable-backend.onrender.com`.
-4. Netlify will read `netlify.toml` and publish the `frontend/` directory.
-5. After deploy, test:
-   - `https://utable-backend.onrender.com/health` on the backend
-   - `https://utable.netlify.app/` on Netlify
-   - login, register, course search, and save/load behavior on Netlify
-6. Add your custom domain to Netlify if you want Netlify to be the public site domain.
-
-## Notes
-
-- The app needs outbound internet access so it can query the U of T TTB and calendar endpoints.
-- As of Netlify's current official docs, Netlify Functions support TypeScript, JavaScript, and Go, not Python. That is why this setup keeps the Flask app on a separate backend host and uses a Netlify proxy function.
-- `render.yaml` currently uses free Render plans as a safe default so you do not get surprise charges.
-- Render free Postgres is not a long-term production database. Upgrade the database plan before serious public use.
-
-## If You Want To Upgrade Plans
-
-- In `render.yaml`, change the web service plan or database plan after your first test deploy.
-- Render's official Blueprint reference currently lists database plan values such as `free`, `basic-256mb`, and `basic-1gb`.

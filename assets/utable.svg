@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 270" width="1080" height="270" role="img" aria-labelledby="title desc">
+<title id="title">UTable · University timetable planner</title>
+<desc id="desc">DEMO101 on Monday. LEC01 ends at 10 and TUT02 starts at 10. The two classes fit together.</desc>
+<rect width="1080" height="270" fill="#0d343b" rx="20"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<g stroke="#9cebc3" stroke-width="3" fill="none"><rect x="50" y="42" width="31" height="31" rx="6"/><path d="M50 53h31M61 53v20M61 63h20"/></g>
+<text x="97" y="65" font-size="17" font-weight="600" fill="#9cebc3" letter-spacing="3">COURSE PLANNER</text>
+<text x="44" y="163" font-size="88" font-weight="700" fill="#fffdf3" letter-spacing="-3">UTable</text>
+<text x="50" y="217" font-size="26" fill="#c8e5e2">Find sections that fit together</text>
+<rect x="534" y="24" width="514" height="222" rx="14" fill="#f8faf3"/>
+<g font-size="18" font-weight="600" fill="#375856"><text x="565" y="62" letter-spacing="2">MONDAY</text><text x="1016" y="62" text-anchor="end">DEMO101 · FALL</text></g>
+<path d="M534 82h514" stroke="#d4e4de"/>
+<g font-size="18" fill="#3e605f" text-anchor="middle"><text x="592" y="123">09:00</text><text x="790" y="123">10:00</text><text x="988" y="123">11:00</text></g>
+<path d="M592 132v10M790 132v10M988 132v10" stroke="#668682" stroke-width="2"/>
+<rect x="592" y="148" width="196" height="67" rx="9" fill="#9cebc3"/>
+<rect x="792" y="148" width="196" height="67" rx="9" fill="#ffda88"/>
+<g font-size="23" font-weight="700" text-anchor="middle"><text x="690" y="190" fill="#10483d">LEC01</text><text x="890" y="190" fill="#60390c">TUT02</text></g>
+</g>
+</svg>

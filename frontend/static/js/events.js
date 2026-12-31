@@ -33,42 +33,28 @@ function applyLoadedTimetableState(stored = {}) {
   updateSchoolAwareCopy();
   renderCourses();
   updateMainView();
-
-  try {
-    writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
-  } catch {
-    // Ignore storage failures
-  }
 }
+
+let switchingSchool = false;
 
 async function switchSchool(nextSchool) {
   const normalizedSchool = normalizeSchoolValue(nextSchool, state.activeSchool);
-  if (normalizedSchool === state.activeSchool) return;
-
-  clearPendingSync();
-
+  if (normalizedSchool === state.activeSchool || switchingSchool || courseLookupInProgress) return;
+  switchingSchool = true;
+  document.body.inert = true;
   try {
-    writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
-  } catch {
-    // Ignore storage failures
-  }
-
-  closeCourseSuggestions();
-  closeCourseTermPicker();
-  setCourseSearchStatus(`Loading ${getSchoolLabel(normalizedSchool)} courses...`);
-
-  const previousSchool = state.activeSchool;
-  state.activeSchool = normalizedSchool;
-  state.courses = [];
-  resetGeneratedState();
-  renderSchoolTabs();
-  updateSchoolAwareCopy();
-  renderCourses();
-  updateMainView();
-
-  try {
+    if (state.isAuthenticated && !(await syncToBackend())) return;
+    if (!state.isAuthenticated) {
+      writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
+    }
+    closeCourseSuggestions();
+    closeCourseTermPicker();
+    setCourseSearchStatus(`Loading ${getSchoolLabel(normalizedSchool)} courses...`);
     const stored = await getCoursesBySchool(normalizedSchool);
     applyLoadedTimetableState(stored);
+    if (!state.isAuthenticated) {
+      writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
+    }
     const schoolLabel = getSchoolLabel(normalizedSchool);
     setCourseSearchStatus(
       normalizedSchool === 'mac' && state.courses.length === 0
@@ -76,12 +62,11 @@ async function switchSchool(nextSchool) {
         : `Switched to ${schoolLabel}.`,
       normalizedSchool === 'mac' && state.courses.length === 0 ? 'warning' : 'success',
     );
-  } catch (error) {
-    console.error('School switch failed:', error);
-    state.activeSchool = previousSchool;
-    const stored = readStoredSchoolState(previousSchool);
-    applyLoadedTimetableState({ ...stored, activeSchool: previousSchool });
-    setCourseSearchStatus('Could not switch schools right now.', 'error');
+  } catch {
+    setCourseSearchStatus('Could not switch schools. Check your storage and account status.', 'error');
+  } finally {
+    switchingSchool = false;
+    document.body.inert = false;
   }
 }
 
@@ -416,7 +401,6 @@ function queueCourseSuggestions(query) {
     } catch (error) {
       if (requestId !== courseSuggestionRequestId || authRedirectInProgress) return;
 
-      console.error('Course suggestions failed:', error);
       renderCourseSuggestionStatus(
         error.message || 'Could not load course suggestions right now.',
       );
@@ -514,7 +498,6 @@ async function addCourseByCode(rawCode) {
     refreshAfterCourseChange();
   } catch (error) {
     if (!authRedirectInProgress) {
-      console.error('Course lookup failed:', error);
       const exampleCode = state.activeSchool === 'uoft' ? 'CSCB20H3' : 'CHEM 1A03';
       setCourseSearchStatus(
         error.message || `Could not load "${code}". Try a full course code like ${exampleCode}.`,
@@ -711,20 +694,34 @@ if (DOM.authActionBtn) {
     if (DOM.authActionBtn.disabled) return;
 
     if (!state.isAuthenticated) {
+      try {
+        writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
+      } catch {
+        setCourseSearchStatus('Cannot save guest edits. Check browser storage before signing in.', 'error');
+        return;
+      }
       window.location.href = '/login';
       return;
     }
 
+    if (courseLookupInProgress) return;
     const originalLabel = DOM.authActionBtn.textContent;
     DOM.authActionBtn.disabled = true;
     DOM.authActionBtn.textContent = 'Logging out...';
+    document.body.inert = true;
 
     try {
-      await syncToBackend();
+      if (!(await syncToBackend()) && !window.confirm('Unsaved edits will be lost. Log out anyway?')) return;
       await logoutUser();
-      updateAuthUI();
-      setCourseSearchStatus('You are now using guest mode on this browser.', 'success');
+      closeCourseSuggestions();
+      closeCourseTermPicker();
+      DOM.courseCodeInput.value = '';
+      applyLoadedTimetableState({ activeSchool: DEFAULT_SCHOOL });
+      window.location.replace('/');
+    } catch {
+      setCourseSearchStatus('Could not confirm logout. Reload to check your session.', 'error');
     } finally {
+      document.body.inert = false;
       DOM.authActionBtn.disabled = false;
       DOM.authActionBtn.textContent = state.isAuthenticated ? originalLabel : 'Login';
     }
@@ -996,7 +993,8 @@ DOM.sortSelect.addEventListener('change', (e) => {
   state.sortBy = e.target.value;
   sortSchedules();
   if (state.hasGenerated) updateMainView();
-  saveState();
+  // Account writes replace courses. Sorting alone must never rewrite them.
+  if (!state.isAuthenticated) saveState();
 });
 
 if (DOM.termTabs) {
@@ -1013,7 +1011,7 @@ if (DOM.termTabs) {
     try {
       writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
     } catch {
-      // Ignore storage failures
+      setCourseSearchStatus('Could not save the selected term.', 'error');
     }
   });
 }

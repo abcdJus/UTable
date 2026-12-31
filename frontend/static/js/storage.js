@@ -2,6 +2,52 @@ const BACKEND = '/api';
 
 let syncTimer = null;
 let authRedirectInProgress = false;
+let accountScope = '';
+let activeMode = 'loading';
+let pendingWrite = Promise.resolve(true);
+let hasLocalChanges = false;
+let revision = 0;
+let queuedRevision = null;
+
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+  flushPendingEdits();
+}
+
+function flushPendingEdits() {
+  if (activeMode === 'account' && hasLocalChanges) syncToBackend();
+}
+
+function saveWhenHidden() {
+  if (document.visibilityState === 'hidden') flushPendingEdits();
+}
+
+// Attach only while edits have not reached the server or guest storage.
+function markUnsaved(dirty) {
+  if (hasLocalChanges === dirty) return;
+  hasLocalChanges = dirty;
+  if (dirty) {
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    document.addEventListener('visibilitychange', saveWhenHidden);
+  } else {
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
+    document.removeEventListener('visibilitychange', saveWhenHidden);
+  }
+}
+
+// The old shared key can contain either private or guest data. Do not read,
+// migrate or remove it automatically. New guest drafts use a separate key.
+function guestKey() {
+  const identifier = ensureGuestCookie();
+  if (identifier !== getGuestCookieValue()) throw new Error('Browser cookies are disabled.');
+  return STORAGE_KEY + ':guest:v2:' + identifier;
+}
+
+function accountHeaders() {
+  return { 'X-Planner-Scope': accountScope };
+}
+
 
 function createStoredSchoolSnapshot(
   courses = [],
@@ -63,12 +109,15 @@ function normalizeStoredSnapshot(snapshot) {
 }
 
 // Reads the last locally cached timetable snapshot, if one exists.
-function readStoredSnapshot() {
+function readStoredSnapshot(strict = false) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(guestKey());
     if (!raw) return null;
-    return normalizeStoredSnapshot(JSON.parse(raw));
+    const normalized = normalizeStoredSnapshot(JSON.parse(raw));
+    if (!normalized) throw new Error('Invalid guest data.');
+    return normalized;
   } catch {
+    if (strict) throw new Error('Cannot safely overwrite browser storage.');
     return null;
   }
 }
@@ -134,11 +183,11 @@ function writeLocalState(
   activeTerm = TERMS[0],
   school = state?.activeSchool || DEFAULT_SCHOOL,
 ) {
-  ensureGuestCookie();
+  if (activeMode !== 'guest' || state.isAuthenticated) return;
 
   const activeSchool = normalizeSchoolValue(school);
   const storedSnapshot =
-    readStoredSnapshot() || createEmptyStoredSnapshot(activeSchool);
+    readStoredSnapshot(true) || createEmptyStoredSnapshot(activeSchool);
 
   storedSnapshot.activeSchool = activeSchool;
   storedSnapshot.schools[activeSchool] = createStoredSchoolSnapshot(
@@ -148,7 +197,8 @@ function writeLocalState(
     activeSchool,
   );
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(storedSnapshot));
+  localStorage.setItem(guestKey(), JSON.stringify(storedSnapshot));
+  markUnsaved(false);
 }
 
 // Cancels any delayed sync that has not been sent to the backend yet.
@@ -170,39 +220,26 @@ function setAuthenticatedState(authenticated, username = '') {
 }
 
 async function loadSessionState() {
-  try {
-    const response = await fetch(`${BACKEND}/session`, {
-      credentials: 'include',
-    });
-
-    if (!response.ok) {
-      setAuthenticatedState(false);
-      return { authenticated: false, username: '' };
-    }
-
-    const payload = await response.json().catch(() => null);
-    const authenticated = Boolean(payload?.authenticated);
-    const username = payload?.username || '';
-    setAuthenticatedState(authenticated, username);
-    return { authenticated, username };
-  } catch (error) {
-    console.error('Failed to load session state:', error);
-    setAuthenticatedState(false);
-    return { authenticated: false, username: '' };
+  const response = await fetch(BACKEND + '/session', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Account status unavailable.');
+  const payload = await response.json();
+  if (typeof payload?.authenticated !== 'boolean' || (payload.authenticated && !payload.scope)) {
+    throw new Error('Account status unavailable.');
   }
+  return payload;
 }
 
 async function loadBackendCoursesBySchool(school = DEFAULT_SCHOOL) {
   const activeSchool = normalizeSchoolValue(school);
   const params = new URLSearchParams({ school: activeSchool });
   const response = await fetch(`${BACKEND}/courses?${params.toString()}`, {
-    credentials: 'include',
+    credentials: 'same-origin',
+    headers: accountHeaders(),
+    cache: 'no-store',
   });
-
-  if (response.status === 401) {
-    setAuthenticatedState(false);
-    return null;
-  }
 
   if (!response.ok) {
     throw new Error(`Failed to load ${getSchoolLabel(activeSchool)} courses: ${response.status}`);
@@ -215,18 +252,11 @@ async function loadBackendCoursesBySchool(school = DEFAULT_SCHOOL) {
     const sectionResponse = await fetch(
       `${BACKEND}/courses/${course.id}/sections`,
       {
-        credentials: 'include',
+        credentials: 'same-origin',
+        headers: accountHeaders(),
+        cache: 'no-store',
       },
     );
-
-    if (sectionResponse.status === 401) {
-      setAuthenticatedState(false);
-      return null;
-    }
-
-    if (sectionResponse.status === 404) {
-      continue;
-    }
 
     if (!sectionResponse.ok) {
       throw new Error(
@@ -255,74 +285,39 @@ async function loadBackendCoursesBySchool(school = DEFAULT_SCHOOL) {
   return courses;
 }
 
-// Saves locally first, then schedules a delayed backend sync for signed-in users.
+// Guests use browser storage only. An account always loads from the API.
 function saveState() {
   clearPendingSync();
-
-  try {
-    writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
-  } catch {
-    // Ignore storage failures
-  }
-
-  if (state.isAuthenticated) {
+  if (activeMode === 'guest') {
+    try {
+      writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
+    } catch {
+      markUnsaved(true);
+      setCourseSearchStatus('Browser storage unavailable. Keep this tab open to retain edits.', 'error');
+    }
+  } else if (activeMode === 'account' && state.isAuthenticated) {
+    revision++;
+    markUnsaved(true);
     syncTimer = setTimeout(syncToBackend, 1000);
   }
 }
 
-// Loads timetable data for the selected school from account storage or guest storage.
-async function loadState(school = state?.activeSchool || DEFAULT_SCHOOL) {
-  const activeSchool = normalizeSchoolValue(school);
-  ensureGuestCookie();
-
-  const storedSnapshot = readStoredSchoolState(activeSchool);
-  const sessionState = await loadSessionState();
-
-  if (!sessionState.authenticated) {
-    return {
-      ...storedSnapshot,
-      activeSchool,
-    };
+async function loadState(school) {
+  const current = await loadSessionState();
+  const nextMode = current.authenticated ? 'account' : 'guest';
+  if (activeMode !== 'loading' && (nextMode !== activeMode || current.scope !== accountScope)) {
+    throw new Error('Session changed. Reload before continuing.');
   }
+  accountScope = current.authenticated ? current.scope : '';
+  const previousSchool = !current.authenticated && !school ? readStoredSnapshot()?.activeSchool : '';
+  const activeSchool = normalizeSchoolValue(school || previousSchool, DEFAULT_SCHOOL);
+  const snapshot = current.authenticated
+    ? createStoredSchoolSnapshot(await loadBackendCoursesBySchool(activeSchool), 'default', TERMS[0], activeSchool)
+    : readStoredSchoolState(activeSchool);
 
-  try {
-    let courses = await loadBackendCoursesBySchool(activeSchool);
-    if (courses === null) {
-      return {
-        ...storedSnapshot,
-        activeSchool,
-      };
-    }
-
-    if (!courses.length && storedSnapshot.courses.length) {
-      courses = storedSnapshot.courses;
-      await syncCoursesToBackend(courses, activeSchool);
-    }
-
-    try {
-      writeLocalState(
-        courses,
-        storedSnapshot.sortBy,
-        storedSnapshot.activeTerm,
-        activeSchool,
-      );
-    } catch {
-      // Ignore storage failures
-    }
-
-    return {
-      courses,
-      sortBy: storedSnapshot.sortBy,
-      activeTerm: storedSnapshot.activeTerm,
-      activeSchool,
-    };
-  } catch (error) {
-    console.error('Failed to load timetable state:', error);
-    return {
-      ...storedSnapshot,
-      activeSchool,
-    };
-  }
+  activeMode = nextMode;
+  setAuthenticatedState(current.authenticated, current.username);
+  return { ...snapshot, activeSchool };
 }
 
 async function getCoursesBySchool(school = DEFAULT_SCHOOL) {
@@ -379,17 +374,13 @@ async function fetchCourseSuggestions(
   };
 }
 
-async function syncCoursesToBackend(
-  courses = state.courses,
-  school = state.activeSchool,
-) {
-  if (!state.isAuthenticated || authRedirectInProgress) return false;
-
+async function syncCoursesToBackend(courses, school, scope) {
+  if (!state.isAuthenticated || scope !== accountScope || activeMode !== 'account') return false;
   const activeSchool = normalizeSchoolValue(school);
-  const response = await fetch(`${BACKEND}/courses`, {
+  const response = await fetch(BACKEND + '/courses', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Planner-Scope': scope },
+    credentials: 'same-origin',
     body: JSON.stringify({
       school: activeSchool,
       courses: courses.map((course) => ({
@@ -399,44 +390,42 @@ async function syncCoursesToBackend(
     }),
   });
 
-  if (response.status === 401) {
-    setAuthenticatedState(false);
-    return false;
-  }
-
-  if (!response.ok) {
-    throw new Error(`Backend sync failed: ${response.status}`);
-  }
-
-  return true;
+  return response.ok;
 }
 
-// Pushes the current timetable state to the backend for the signed-in user.
-async function syncToBackend() {
+// Serialize saves so a slow response cannot overwrite newer changes.
+function syncToBackend() {
   clearPendingSync();
-  if (!state.isAuthenticated || authRedirectInProgress) return;
-
-  try {
-    await syncCoursesToBackend(state.courses, state.activeSchool);
-  } catch (error) {
-    console.error('Backend sync failed:', error);
+  if (!hasLocalChanges || activeMode !== 'account' || queuedRevision === revision) {
+    return pendingWrite;
   }
+  const courses = JSON.parse(JSON.stringify(state.courses));
+  const school = state.activeSchool;
+  const scope = accountScope;
+  const submitted = revision;
+  queuedRevision = submitted;
+  pendingWrite = pendingWrite.then(async () => {
+    const saved = await syncCoursesToBackend(courses, school, scope).catch(() => false);
+    if (queuedRevision === submitted) queuedRevision = null;
+    if (saved && revision === submitted && scope === accountScope) markUnsaved(false);
+    if (!saved && revision === submitted && scope === accountScope) {
+      setCourseSearchStatus('Changes were not saved. Check your account before continuing.', 'error');
+    }
+    return saved;
+  });
+  return pendingWrite;
 }
 
-// Logs the user out without clearing the guest-local timetable cache.
 async function logoutUser() {
-  if (authRedirectInProgress) return;
-
   clearPendingSync();
-
-  try {
-    await fetch('/logout', {
-      method: 'POST',
-      credentials: 'include',
-    });
-  } catch (error) {
-    console.error('Logout failed:', error);
-  }
-
+  const response = await fetch('/logout', {
+    method: 'POST',
+    headers: accountHeaders(),
+    credentials: 'same-origin',
+  });
+  if (!response.ok) throw new Error('Logout failed.');
+  markUnsaved(false);
+  accountScope = '';
+  activeMode = 'loading';
   setAuthenticatedState(false);
 }

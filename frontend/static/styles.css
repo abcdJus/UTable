@@ -269,7 +269,6 @@ button {
   flex-direction: column;
 }
 
-.auth-back-button,
 .auth-header-actions {
   margin-bottom: 1rem;
 }

@@ -6,7 +6,6 @@ __pycache__/
 venv/
 env/
 .env
-.env.local
 .netlify
 instance/
 .env.*
@@ -33,3 +32,20 @@ uploads/
 *.swp
 *.local
 !.env.example
+
+# Machine-specific files, test artifacts and local exports
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
+coverage/
+.coverage
+.coverage.*
+.ruff_cache/
+*.sql.gz
+*.dump.gz
+*.backup
+*.bak.*
+*.log.*
+*.tgz

@@ -7,14 +7,6 @@ function groupSectionsByType(sections) {
   }, {});
 }
 
-// Returns the terms used anywhere inside one meeting list.
-function getAvailableTermsFromMeetings(meetings = []) {
-  const usedTerms = new Set(
-    meetings.map((meeting) => normalizeTermValue(meeting.term, TERMS[0])),
-  );
-  return TERMS.filter((term) => usedTerms.has(term));
-}
-
 // Returns the terms currently represented across every added course.
 function getAvailableTermsForCourses(courses = []) {
   const usedTerms = new Set();

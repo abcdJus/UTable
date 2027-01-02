@@ -1,7 +1,6 @@
 const BACKEND = '/api';
 
 let syncTimer = null;
-let authRedirectInProgress = false;
 let accountScope = '';
 let activeMode = 'loading';
 let pendingWrite = Promise.resolve(true);
@@ -212,7 +211,6 @@ function clearPendingSync() {
 function setAuthenticatedState(authenticated, username = '') {
   state.isAuthenticated = Boolean(authenticated);
   state.username = authenticated ? String(username || '') : '';
-  authRedirectInProgress = false;
 
   if (typeof updateAuthUI === 'function') {
     updateAuthUI();
@@ -318,10 +316,6 @@ async function loadState(school) {
   activeMode = nextMode;
   setAuthenticatedState(current.authenticated, current.username);
   return { ...snapshot, activeSchool };
-}
-
-async function getCoursesBySchool(school = DEFAULT_SCHOOL) {
-  return loadState(normalizeSchoolValue(school));
 }
 
 // Fetches one exact course by code from the selected school's provider route.

@@ -50,7 +50,7 @@ async function switchSchool(nextSchool) {
     closeCourseSuggestions();
     closeCourseTermPicker();
     setCourseSearchStatus(`Loading ${getSchoolLabel(normalizedSchool)} courses...`);
-    const stored = await getCoursesBySchool(normalizedSchool);
+    const stored = await loadState(normalizedSchool);
     applyLoadedTimetableState(stored);
     if (!state.isAuthenticated) {
       writeLocalState(state.courses, state.sortBy, state.activeTerm, state.activeSchool);
@@ -383,7 +383,7 @@ function queueCourseSuggestions(query) {
         COURSE_SUGGESTION_LIMIT,
         requestSchool,
       );
-      if (requestId !== courseSuggestionRequestId || authRedirectInProgress) return;
+      if (requestId !== courseSuggestionRequestId) return;
 
       const suggestions = suggestionResult.suggestions || [];
       courseSuggestions = suggestions;
@@ -399,7 +399,7 @@ function queueCourseSuggestions(query) {
 
       renderCourseSuggestions();
     } catch (error) {
-      if (requestId !== courseSuggestionRequestId || authRedirectInProgress) return;
+      if (requestId !== courseSuggestionRequestId) return;
 
       renderCourseSuggestionStatus(
         error.message || 'Could not load course suggestions right now.',
@@ -497,15 +497,13 @@ async function addCourseByCode(rawCode) {
     );
     refreshAfterCourseChange();
   } catch (error) {
-    if (!authRedirectInProgress) {
-      const exampleCode = state.activeSchool === 'uoft' ? 'CSCB20H3' : 'CHEM 1A03';
-      setCourseSearchStatus(
-        error.message || `Could not load "${code}". Try a full course code like ${exampleCode}.`,
-        'error',
-      );
-    }
+    const exampleCode = state.activeSchool === 'uoft' ? 'CSCB20H3' : 'CHEM 1A03';
+    setCourseSearchStatus(
+      error.message || `Could not load "${code}". Try a full course code like ${exampleCode}.`,
+      'error',
+    );
   } finally {
-    if (!authRedirectInProgress && releaseLookupInFinally) {
+    if (releaseLookupInFinally) {
       setCourseLookupPending(false);
       DOM.courseCodeInput.focus();
     }

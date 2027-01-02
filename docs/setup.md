@@ -32,9 +32,10 @@ Open `127.0.0.1:5000` over HTTP unless you changed `PORT`. The [local launcher](
 | --- | --- | --- |
 | `SECRET_KEY` | Flask, all environments | Required at startup. Use a distinct random value per environment, at least 32 UTF-8 bytes. Keep it stable across restarts and replicas. |
 | `DATABASE_URL` | Flask | PostgreSQL connection string for account registration, login and saved courses. Use a separate database for development. |
-| `APP_ENV` | Flask | Defaults to `development`. Set to `production` on the HTTPS backend. |
+| `DB_CONNECT_TIMEOUT_SECONDS` | Flask | PostgreSQL connection timeout in whole seconds. Defaults to 5. |
+| `APP_ENV` | Flask | Set to `production` on the HTTPS backend. If omitted, the app reads the legacy `FLASK_ENV` setting and otherwise uses `development`. |
 | `SESSION_COOKIE_SECURE` | Flask | Use `false` only for local HTTP. Production forces secure cookies. |
-| `SESSION_COOKIE_SAMESITE` | Flask | Defaults to `Lax`. |
+| `SESSION_COOKIE_SAMESITE` | Flask | Defaults to `Lax`. The other supported setting is `Strict`. |
 | `FLASK_DEBUG` | Local launcher | Off by default. Keep it disabled on hosted services. |
 | `PORT` | Flask host | Local default 5000. The container defaults to 8000 and accepts the host’s port. |
 | `NETLIFY_BACKEND_ORIGIN` | Netlify function runtime | Backend HTTPS origin only, without credentials, path or query string. |
@@ -51,7 +52,7 @@ node --test tests/scheduler.test.cjs
 node --test tests/storage.test.cjs
 ```
 
-The [scheduler examples](../tests/scheduler.test.cjs) use synthetic meetings. Separately verify a deployed site’s database connection, school lookup and browser session behavior.
+The [scheduler examples](../tests/scheduler.test.cjs) use synthetic meetings. The [storage checks](../tests/storage.test.cjs) simulate browser storage and network failures. The [account tests](../tests/test_security.py) render both forms and check session isolation with a mock database. Verify PostgreSQL, school lookup and browser sessions separately in staging.
 
 ## Backend deployment
 
@@ -73,6 +74,6 @@ The [Render Blueprint](../render.yaml) describes a Docker web service and manage
 
 ## Updating an existing deployment
 
-Back up the database before a schema update. Deploy matching backend and browser revisions, reload open tabs and sign in again after the session cookie change. The browser handles the session scope required by account requests.
+Back up the database before a schema update. Coordinate both deploys from the same revision and reload open tabs after the switch. A stale client may lack the scope required by the server. Sign in again after a session cookie change. Open the login and registration pages through Flask or the proxy so each form receives its session token.
 
 Only supported Werkzeug scrypt and PBKDF2 password hashes can sign in. For an unsupported legacy record, verify ownership independently and arrange a password reset. Guest plans stay in the local browser. Older browser data with unclear ownership is left untouched and is never automatically imported into an account.

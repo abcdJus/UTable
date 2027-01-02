@@ -1127,11 +1127,6 @@ def get_course_provider(school):
     return COURSE_PROVIDERS[normalize_school_value(school)]
 
 
-def get_courses_by_school(school, query='', limit=MAX_COURSE_SUGGESTIONS):
-    provider = get_course_provider(school)
-    return provider.lookup_suggestions(query, limit)
-
-
 # Render the timetable builder as the public landing page.
 @app.route('/')
 def home():

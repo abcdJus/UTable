@@ -1,12 +1,12 @@
 ![UTable · 학기별 대학 시간표 만들기](assets/utable.svg)
 
-**한국어** · [English](README.en.md)
+**한국어** · [English](README.en.md) · [포트폴리오](https://minseupkimportfolio.netlify.app/#project-utable) · [자동 테스트](https://github.com/abcdJus/UTable/actions/workflows/ci.yml)
 
 # UTable
 
 월요일 오전 10시에 강의가 끝나면 10시 튜토리얼을 넣을 수 있을까요? UTable은 학기별로 수업 시간이 겹치지 않는 분반 조합을 찾습니다. 가능한 시간표가 여럿이면 등교일 수, 첫 수업과 마지막 수업 시각, 공강 시간으로 비교할 수 있습니다.
 
-[실행 및 배포 안내](docs/setup.md) · [시간표 생성 코드](frontend/static/js/scheduler.js) · [예시와 테스트](tests/scheduler.test.cjs)
+**[UTable 열기](https://utable.netlify.app/)** · [실행 및 배포 안내](docs/setup.md) · [시간표 생성 코드](frontend/static/js/scheduler.js) · [예시와 테스트](tests/scheduler.test.cjs)
 
 ## 한 과목에 가능한 조합이 하나만 남는 이유
 
@@ -22,7 +22,7 @@
 
 ## 직접 비교해 보기
 
-[로컬 실행 안내](docs/setup.md#local-run)에 따라 앱을 연 뒤, 빈 게스트 환경에서 **UofT → Load Sample Data → Generate Timetables**를 선택하세요. 샘플을 불러오면 현재 과목 목록이 교체됩니다.
+[웹앱](https://utable.netlify.app/)을 열거나 [로컬에서 실행](docs/setup.md#local-run)한 뒤, 빈 게스트 환경에서 **UofT → Load Sample Data → Generate Timetables**를 선택하세요. 샘플을 불러오면 현재 과목 목록이 교체됩니다.
 
 - **Sort by**에서 등교일이 적은 순, 일찍 끝나는 순, 늦게 시작하는 순, 공강이 짧은 순으로 비교합니다.
 - **Prev**와 **Next**로 다른 조합을 확인합니다. 여러 학기에 수업이 있으면 학기별로 결과를 볼 수 있습니다.

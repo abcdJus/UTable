@@ -1,12 +1,12 @@
 ![UTable · University timetable planner](assets/utable.svg)
 
-[한국어](README.md) · **English**
+[한국어](README.md) · **English** · [Portfolio](https://minseupkimportfolio.netlify.app/#project-utable) · [Tests](https://github.com/abcdJus/UTable/actions/workflows/ci.yml)
 
 # UTable
 
 Can you take a 10 a.m. tutorial if your Monday lecture ends at 10? UTable finds combinations of course sections that fit together within a term. Compare the results by days on campus, first and last class times, or gaps between classes.
 
-[Run and deploy](docs/setup.md) · [Scheduler](frontend/static/js/scheduler.js) · [Examples and tests](tests/scheduler.test.cjs)
+**[Open UTable](https://utable.netlify.app/)** · [Run and deploy](docs/setup.md) · [Scheduler](frontend/static/js/scheduler.js) · [Examples and tests](tests/scheduler.test.cjs)
 
 ## Why only one combination works
 
@@ -22,7 +22,7 @@ The fictional course `DEMO101` has one lecture and two tutorials on Mondays in t
 
 ## Try the planner
 
-Follow the [local setup](docs/setup.md#local-run), then choose **UofT → Load Sample Data → Generate Timetables** in an empty guest session. Loading the sample replaces the current course list.
+Open the [live planner](https://utable.netlify.app/) or [run it locally](docs/setup.md#local-run). Choose **UofT → Load Sample Data → Generate Timetables** in an empty guest session. Loading the sample replaces the current course list.
 
 - Use **Sort by** to compare fewer days on campus, earlier finishes, later starts or shorter gaps.
 - Browse alternatives with **Prev** and **Next**. Switch terms when your courses span multiple terms.
